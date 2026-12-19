@@ -237,29 +237,20 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
                     }
                     .build()
             )
+            // Gear, engine and odometer share the gauges row (they used to be
+            // two rows of their own): four rows fit the ~4.4-row viewport, so
+            // the Drive tab never scrolls. See the note on the template below.
             .addItem(
                 Row.Builder()
-                    .setTitle("Gear  $gear")
-                    .addText(if (engineOn) "Engine ON" else "Engine OFF")
-                    .build()
-            )
-            .addItem(
-                Row.Builder()
-                    .setTitle("Odometer")
-                    .addText(String.format("Total: %.1f km", odometer))
-                    .build()
-            )
-            .addItem(
-                Row.Builder()
-                    .setTitle("Live Gauges")
+                    .setTitle("Gear $gear  ·  Engine ${if (engineOn) "ON" else "OFF"}")
                     .addText(
                         String.format(
-                            Locale.US, "%d km/h  ·  %d rpm  ·  %d%% fuel",
-                            speed.toInt(), rpm.toInt(), fuel.toInt()
+                            Locale.US, "%d km/h  ·  %d rpm  ·  %d%% fuel  ·  %.1f km",
+                            speed.toInt(), rpm.toInt(), fuel.toInt(), odometer
                         )
                     )
                     .addText(
-                        if (isMoving) "Park to open the cluster" else "Open the full cluster"
+                        if (isMoving) "Park to open the cluster" else "Tap for the full cluster"
                     )
                     .setOnClickListener {
                         if (!isRestricted()) screenManager.push(DashboardScreen(carContext))
@@ -273,6 +264,11 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
             .setHeaderAction(Action.APP_ICON)
             // One section, not two: the host will not split a sectioned list
             // across scroll pages, so a second section left a large gap.
+            //
+            // Four rows, so nothing scrolls. With six, the host opened this tab
+            // scrolled down one row (Climate hidden): it gives input focus to a
+            // row mid-list and scrolls to keep it in view, on a cold host too.
+            // A list that cannot scroll cannot be scrolled away.
             .setSingleList(statusList)
             .build()
     }
