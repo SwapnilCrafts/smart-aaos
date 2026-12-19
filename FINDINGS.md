@@ -957,6 +957,40 @@ platform build is changing CarSystemUI's *behaviour*, not its appearance.
 
 ---
 
+## Android 15 audio hardening: focus needs the foreground first
+
+Verified on the AAOS API 35 emulator, 2026-12-19, starting playback with the
+voice-search intent (`am start-foreground-service ... MEDIA_PLAY_FROM_SEARCH`).
+
+The media service asked for audio focus, then called `startForeground()`.
+Focus came back `AUDIOFOCUS_REQUEST_FAILED`, and the system log said why:
+
+```
+AS.HardeningEnforcer: Focus request DENIED for uid:1010250 ...
+AS.AudioService: Audio focus request blocked by hardening
+```
+
+Android 15 refuses audio focus to a process that is not in the foreground. A
+service started by voice or a media button has no visible activity, so until
+it calls `startForeground()` it counts as background.
+
+The old code hid this: it ignored the denied result, reported `PLAYING` to the
+media session and showed a notification, while ExoPlayer never started. After
+the first fix (only go foreground when focus is granted) the hidden failure
+turned into a crash, `ForegroundServiceDidNotStartInTimeException`, because a
+service started with `startForegroundService()` must call `startForeground()`
+within seconds whatever happens next.
+
+**Fix:** `startForeground()` first, then `requestAudioFocus()`, and
+`stopForeground(DETACH)` if focus is denied. Result:
+`CarAudioFocus: AUDIOFOCUS_REQUEST_GRANTED`, the session becomes the
+media-button session, and play/pause/next key events work.
+
+The log line to look for when a car media app is "playing" but silent is
+`HardeningEnforcer`.
+
+---
+
 ## Command reference
 
 ```bash
