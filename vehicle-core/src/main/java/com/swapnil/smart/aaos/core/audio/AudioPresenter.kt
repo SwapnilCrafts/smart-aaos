@@ -1,18 +1,13 @@
-package com.swapnil.smart.aaos.hvac.audio
+package com.swapnil.smart.aaos.core.audio
 
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import com.swapnil.smart.aaos.core.PendingTargets
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 sealed interface AudioStatus {
     data object Connecting : AudioStatus
@@ -45,38 +40,33 @@ data class AudioUiState(
 )
 
 /**
- * Volume groups per audio zone.
+ * Volume groups per audio zone. UI-toolkit neutral, like HvacPresenter.
  *
  * A slider emits dozens of values per second; each would be a Binder call into
  * CarAudioService and a volume change on the amplifier. So dragging only moves
- * a pending value, and one write happens when the finger lifts. The pending
- * value is dropped when CarAudioService reports it, when the write fails, or
- * after [PENDING_TIMEOUT_MS] if the service settled on something else.
+ * a pending value, and one write happens when the finger lifts. Template UIs
+ * without a slider use [onVolumeStep], which writes immediately.
  */
-@HiltViewModel
-class AudioViewModel @Inject constructor(
+class AudioPresenter(
     private val controller: CarAudioController,
-) : ViewModel() {
-
-    private val pending = MutableStateFlow<Map<GroupKey, Int>>(emptyMap())
+    private val scope: CoroutineScope,
+) {
+    private val pending = PendingTargets<GroupKey, Int>(scope, PENDING_TIMEOUT_MS)
     private val selectedZone = MutableStateFlow<Int?>(null)
     private val message = MutableStateFlow<String?>(null)
-    private val pendingTimeouts = mutableMapOf<GroupKey, Job>()
 
     val uiState: StateFlow<AudioUiState> =
-        combine(controller.state, pending, selectedZone, message, ::toUiState)
+        combine(controller.state, pending.values, selectedZone, message, ::toUiState)
             .stateIn(
-                viewModelScope,
+                scope,
                 SharingStarted.WhileSubscribed(5_000),
                 toUiState(controller.state.value, emptyMap(), null, null),
             )
 
     init {
-        viewModelScope.launch {
+        scope.launch {
             controller.state.collect { reported ->
-                pending.update { targets ->
-                    targets.filterNot { (key, target) -> reported.group(key)?.volume == target }
-                }
+                pending.confirm { key, target -> reported.group(key)?.volume == target }
             }
         }
     }
@@ -87,31 +77,33 @@ class AudioViewModel @Inject constructor(
 
     fun onVolumeChange(key: GroupKey, value: Int) {
         val group = controller.state.value.group(key) ?: return
-        pending.update { it + (key to value.coerceIn(group.min, group.max)) }
-        pendingTimeouts.remove(key)?.cancel() // still dragging: no timeout yet
+        // Still dragging: no timeout yet.
+        pending.hold(key, value.coerceIn(group.min, group.max), expire = false)
     }
 
     fun onVolumeChangeFinished(key: GroupKey) {
-        val target = pending.value[key] ?: return
+        val target = pending[key] ?: return
         if (controller.state.value.group(key)?.volume == target) {
-            pending.update { it - key } // dragged back to where it was
+            pending.drop(key) // dragged back to where it was
             return
         }
-        pendingTimeouts[key] = viewModelScope.launch {
-            delay(PENDING_TIMEOUT_MS)
-            pending.update { it - key }
-        }
-        viewModelScope.launch {
-            controller.setVolume(key, target).onFailure { e ->
-                pending.update { it - key }
-                message.value = "Couldn't change volume: ${e.message}"
-            }
-        }
+        pending.startTimeout(key)
+        write(key, target)
+    }
+
+    /** One step up or down, building on a pending value like HVAC taps do. */
+    fun onVolumeStep(key: GroupKey, direction: Int, step: Int = 1) {
+        val group = controller.state.value.group(key) ?: return
+        val current = pending[key] ?: group.volume
+        val target = (current + direction * step).coerceIn(group.min, group.max)
+        if (target == current) return
+        pending.hold(key, target)
+        write(key, target)
     }
 
     fun onMuteToggle(key: GroupKey) {
         val group = controller.state.value.group(key) ?: return
-        viewModelScope.launch {
+        scope.launch {
             controller.setMuted(key, !group.muted).onFailure { e ->
                 message.value = "Couldn't change mute: ${e.message}"
             }
@@ -120,6 +112,15 @@ class AudioViewModel @Inject constructor(
 
     fun onMessageShown() {
         message.value = null
+    }
+
+    private fun write(key: GroupKey, target: Int) {
+        scope.launch {
+            controller.setVolume(key, target).onFailure { e ->
+                pending.drop(key)
+                message.value = "Couldn't change volume: ${e.message}"
+            }
+        }
     }
 
     private fun toUiState(

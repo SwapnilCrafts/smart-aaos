@@ -1,4 +1,4 @@
-package com.swapnil.smart.aaos.hvac.audio
+package com.swapnil.smart.aaos.core.audio
 
 import android.car.media.CarAudioManager
 import android.media.AudioAttributes

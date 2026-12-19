@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pre-grants Smart AAOS's runtime (dangerous) car permissions in EVERY user,
+  for a build that ships the app in the system image. Install to
+  /system/etc/default-permissions/ (or the product/vendor equivalent).
+
+  Why it is needed: VehicleDataService is android:singleUser, so it runs in
+  user 0, the headless system user, where nobody ever sees a permission dialog.
+  Runtime grants are per user: the driver tapping "Allow" grants CAR_SPEED to
+  the app in user 10 only, and the user-0 service keeps reading simulated
+  speed. Measured on the API 35 emulator - see FINDINGS.md.
+
+  On the emulator, with a /data install, the equivalent is `pm grant` with
+  the user flag set to 0, for CAR_SPEED and CAR_ENERGY (the exact commands are
+  in FINDINGS.md; a double hyphen cannot appear inside an XML comment).
+
+  default-permissions only applies to apps on a system partition; it is
+  ignored for a /data install.
+-->
+<exceptions>
+    <exception package="com.swapnil.smart.aaos">
+        <permission name="android.car.permission.CAR_SPEED" fixed="false" />
+        <permission name="android.car.permission.CAR_ENERGY" fixed="false" />
+    </exception>
+</exceptions>

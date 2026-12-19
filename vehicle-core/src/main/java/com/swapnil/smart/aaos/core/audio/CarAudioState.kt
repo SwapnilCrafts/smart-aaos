@@ -1,4 +1,4 @@
-package com.swapnil.smart.aaos.hvac.audio
+package com.swapnil.smart.aaos.core.audio
 
 /** One volume group of one audio zone, as reported by CarAudioService. */
 data class VolumeGroup(

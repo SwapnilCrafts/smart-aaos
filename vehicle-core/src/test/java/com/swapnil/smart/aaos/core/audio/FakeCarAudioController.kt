@@ -1,4 +1,4 @@
-package com.swapnil.smart.aaos.hvac.audio
+package com.swapnil.smart.aaos.core.audio
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update

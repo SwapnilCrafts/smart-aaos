@@ -1,14 +1,13 @@
-package com.swapnil.smart.aaos.hvac.audio
+package com.swapnil.smart.aaos.core.audio
 
 import android.car.Car
 import android.car.media.CarAudioManager
 import android.content.Context
 import android.util.Log
-import com.swapnil.smart.aaos.hvac.di.IoDispatcher
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,8 +15,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * [CarAudioController] backed by CarAudioService.
@@ -25,11 +22,12 @@ import javax.inject.Singleton
  * Every CarAudioManager call is a synchronous Binder transaction into the car
  * service, so all of them run on [io]. Change notifications come from the
  * public CarVolumeCallback; on each one only the affected group is re-read.
+ *
+ * Create ONE per process, with the application context (see CarHvacController).
  */
-@Singleton
-class CarAudioServiceController @Inject constructor(
-    @ApplicationContext context: Context,
-    @IoDispatcher private val io: CoroutineDispatcher,
+class CarAudioServiceController(
+    context: Context,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : CarAudioController {
 
     private val _state = MutableStateFlow(CarAudioState())

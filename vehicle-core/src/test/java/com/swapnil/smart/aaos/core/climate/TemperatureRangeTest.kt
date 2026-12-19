@@ -1,6 +1,6 @@
-package com.swapnil.smart.aaos.hvac
+package com.swapnil.smart.aaos.core.climate
 
-import com.swapnil.smart.aaos.hvac.data.TemperatureRange
+import com.swapnil.smart.aaos.core.climate.TemperatureRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

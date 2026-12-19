@@ -1101,6 +1101,125 @@ The log line to look for when a car media app is "playing" but silent is
 
 ---
 
+## One core, two front-ends: Smart AAOS gets Climate and Audio
+
+Verified on the AAOS API 35 emulator, 2026-12-20, branch `feature/integration`.
+
+Climate and audio moved out of `vehicle-hmi` into an Android library,
+`:vehicle-core`: the VHAL and CarAudioService controllers, their state, and two
+presenters (`HvacPresenter`, `AudioPresenter`) that hold all screen logic.
+The presenters take a `CoroutineScope` and know nothing about Compose, Car App
+Library or Hilt:
+
+- `vehicle-hmi` (Compose): a `@HiltViewModel` wraps each presenter with
+  `viewModelScope`; Hilt `@Provides @Singleton` creates the controllers.
+- Smart AAOS (templates): each `Screen` owns a presenter on its
+  `lifecycleScope` and collects `uiState` under
+  `repeatOnLifecycle(STARTED)`, calling `invalidate()`. A small
+  `VehicleControls` object keeps one controller per process.
+
+The 32 JVM tests run once, against the presenters.
+
+### Platform signing Smart AAOS
+
+Uninstall the debug-key build, install the platform-signed one, and
+`dumpsys package` shows every privileged permission granted with no
+`/system` push: `CONTROL_CAR_CLIMATE`, both car audio permissions,
+`CAR_ENGINE_DETAILED`, `CAR_MILEAGE`, `CAR_IDENTIFICATION`,
+`CAR_VENDOR_EXTENSION`, `INTERACT_ACROSS_USERS`. RPM, odometer and VIN switch
+from simulated to VHAL on the next start:
+
+```
+getRpm (VHAL): 0.0 RPM
+getOdometer (VHAL): 0.0 km
+INFO self-check -> ... VIN=1GCARVIN123456789
+```
+
+### Fan and A/C are per seat, like temperature
+
+`get-carpropertyconfig` on the emulator: `HVAC_FAN_SPEED` (range 1..7) and
+`HVAC_AC_ON` both have five SEAT areas, 0x1, 0x4, 0x10, 0x20, 0x40. The
+controller now resolves fan and A/C per zone with the same seat-bit lookup as
+temperature, and logs:
+
+```
+Resolved areas: Areas(power={DRIVER=1, PASSENGER=4}, ac={DRIVER=1, PASSENGER=4},
+                fan={DRIVER=1, PASSENGER=4}, temperature={DRIVER=1, PASSENGER=4})
+```
+
+A fan or A/C change in the Smart AAOS Climate screen's Passenger section writes
+area 4 only (`set HVAC_FAN_SPEED area=4 -> 4`, `set HVAC_AC_ON area=4 -> false`).
+Fan taps go through the same pending-target logic as temperature, so two fast
+taps are two steps.
+
+### Template rules that shaped the Climate screen
+
+Read from the car-app 1.7.0 bytecode (`ActionsConstraints`, `Row$Builder`):
+
+- `ACTIONS_CONSTRAINTS_ROW`: at most 2 actions, both may have custom titles,
+  only `TYPE_CUSTOM`. So temperature and fan are rows with "-" and "+".
+  `Row.addAction` needs Car API 6; the screen checks `carAppApiLevel`.
+- "If a row contains a toggle, it must not have a secondary action set" and
+  no click listener either. So A/C is its own toggle row.
+- Six rows keeps the screen inside the list limit hosts apply while driving;
+  cabin power went to the header action strip.
+
+The templates host draws row actions as full-width buttons under the row,
+which makes large touch targets, good for a car display.
+
+### singleUser: the service runs in user 0, the UI in user 10
+
+`VehicleDataService` is now `android:singleUser="true"`. That flag is only
+honoured when the app holds `INTERACT_ACROSS_USERS`, which platform signing
+grants. Result, launching as the driver:
+
+```
+u10_a251   9838 com.swapnil.smart.aaos      <- UI (CarAppActivity, screens)
+u0_a251    9863 com.swapnil.smart.aaos      <- VehicleDataService
+VehicleDataService created in user 0 uid 10251
+```
+
+One service for every driver profile, and its VHAL subscriptions survive a
+user switch.
+
+**The catch: runtime permissions are per user.** The driver allows
+`CAR_SPEED` in user 10, but the service runs in user 0, where nobody can ever
+see a permission dialog. Measured:
+
+| Grant | Service reads |
+|---|---|
+| none | `getSpeed (simulated)` |
+| `pm grant --user 10 ... CAR_SPEED` | still `getSpeed (simulated)` |
+| `pm grant --user 0 ... CAR_SPEED` | `getSpeed (VHAL): 0.0 km/h` |
+
+In a product the system image pre-grants it in every user with a
+default-permissions file (`tools/default-permissions-com.swapnil.smart.aaos.xml`,
+installed to `/system/etc/default-permissions/`). It only applies to apps on a
+system partition, so on the emulator's `/data` install use `pm grant --user 0`.
+
+### Driving restrictions now change the app
+
+`CarUxRestrictionsManager` still reports the wrong display here (section 10),
+so restrictions key off vehicle motion, and the host enforces the rest:
+
+- **Music**: while moving, the list is trimmed to
+  `ConstraintManager.getContentLimit(CONTENT_LIMIT_TYPE_LIST)` with a note row,
+  instead of disabling every row. Starting a song is one glanceable tap, so it
+  stays allowed.
+- **Vendor Properties** and **Simulation**: show "Available when parked" and
+  are not clickable while moving, like Dashboard already was.
+- **Climate** stays fully usable while driving: it is a driving function.
+
+### Test gotcha: `advanceUntilIdle()` skips `backgroundScope`
+
+The presenters collect forever, so tests start them in `runTest`'s
+`backgroundScope`. Eleven tests then failed: writes launched by the presenter
+never ran. `advanceUntilIdle()` does not wait for background work;
+`runCurrent()` (run everything due now) and `advanceTimeBy()` do. The fakes
+apply writes immediately, so `runCurrent()` is the right call.
+
+---
+
 ## Command reference
 
 ```bash

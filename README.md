@@ -34,8 +34,14 @@ emulator with `cmd car_service get-carpropertyconfig`.
 | Gear, ignition, parking brake | **live VHAL** | `CAR_POWERTRAIN` is `protectionLevel:normal` |
 | Make, model, year, fuel capacity | **live VHAL** | `CAR_INFO` is `normal` |
 | Speed, fuel, battery | **live VHAL** | `CAR_SPEED` / `CAR_ENERGY` are `dangerous` — a runtime request, like location |
-| Custom vendor properties | **live VHAL**, privileged install only | `CAR_VENDOR_EXTENSION`; defined in a JSON config this project installs |
-| RPM, odometer, VIN | **live VHAL**, privileged install only | `CAR_ENGINE_DETAILED` / `CAR_MILEAGE` / `CAR_IDENTIFICATION` are `signature\|privileged`; simulated on a normal install |
+| Custom vendor properties | **live VHAL**, platform-signed or privileged | `CAR_VENDOR_EXTENSION`; defined in a JSON config this project installs |
+| RPM, odometer, VIN | **live VHAL**, platform-signed or privileged | `CAR_ENGINE_DETAILED` / `CAR_MILEAGE` / `CAR_IDENTIFICATION` are `signature\|privileged`; simulated on a debug-key install |
+| Climate writes, car audio zones | **live**, platform-signed or privileged | `CONTROL_CAR_CLIMATE`, `CAR_CONTROL_AUDIO_VOLUME`, `CAR_CONTROL_AUDIO_SETTINGS` |
+
+Since the integration branch both apps are **platform-signed** by default
+(`tools/make-platform-keystore.sh` once). On the emulator's test-keys image
+that alone grants every `signature|privileged` permission above, even for a
+plain `/data` install; no `/system/priv-app` push is needed.
 
 The middle row is the part worth knowing. I assumed for a long time that
 everything interesting in the VHAL was privileged, because a missing
@@ -83,6 +89,22 @@ Vehicle data flows **one way, by push** — nothing polls.
                   v
    Screens  (Car App Library templates)
             TabTemplate: Drive / Music / Go / Info
+            Drive -> Climate, Audio  (see below)
+
+   VehicleDataService is android:singleUser: it runs in user 0 (the headless
+   system user) while the UI runs as the driver, user 10.
+
+   Climate and audio, shared by both front-ends via :vehicle-core:
+
+   VHAL HVAC_*  /  CarAudioService
+                  |
+   CarHvacController / CarAudioServiceController   (one per process)
+                  |  StateFlow<HvacState / CarAudioState>
+   HvacPresenter / AudioPresenter   (pending targets, UI state; JVM-tested)
+          |                                   |
+   Smart AAOS: ClimateScreen,          Vehicle (vehicle-hmi): Compose,
+   AudioZonesScreen (templates,         HiltViewModel wraps the presenter
+   Screen lifecycleScope)
 
    Media path, independent of the above:
 
@@ -100,13 +122,17 @@ Two modules, same `applicationId`:
 
 | Module | Target | Entry point |
 |---|---|---|
-| `automotive` | Native AAOS head unit | `SmartCarAppService` -> `SmartSession` -> `HomeScreen` |
+| `automotive` | **Smart AAOS**, the main app: native AAOS head unit, platform-signed. Drive / Music / Go / Info, plus Climate and Audio | `SmartCarAppService` -> `SmartSession` -> `HomeScreen` |
+| `vehicle-core` | Android library: VHAL climate and car audio controllers, state, presenters. Used by `automotive` and `vehicle-hmi` | no entry point; 32 JVM tests |
 | `app` | Phone + Android Auto | `MainActivity` + `PhoneCarAppService` |
 | `systemui-overlay` | Car System UI restyling | an RRO — resources only, no code |
 | `vehicle-hmi` | OEM-style vehicle app, platform-signed, Compose + Hilt: **Climate** (VHAL writes) and **Audio** (zones, volume groups, mute via `CarAudioManager` system API) | `HvacActivity` (own package `com.swapnil.smart.aaos.hvac`) |
 
-`vehicle-hmi` setup: `tools/make-platform-keystore.sh` once, then
-`tools/install-hvac-system-app.sh` (needs a `-writable-system` AVD).
+Setup for both platform-signed apps: run `tools/make-platform-keystore.sh`
+once; every build is then signed with the AOSP test platform key. Switching an
+existing debug-key install to it is a signature change, so uninstall first.
+`tools/install-hvac-system-app.sh` (priv-app install, needs a
+`-writable-system` AVD) is only needed for a release-keys image.
 `vehicle-hmi/Android.bp` shows how the same APK would be integrated into a
 system image with `android_app_import`.
 
@@ -156,7 +182,14 @@ system image with `android_app_import`.
 
 - Music: song list, playback, play/pause/next/previous, progress,
   background playback, voice search, local device library
-- Drive: live gear and ignition from VHAL, drawn gauges, odometer
+- Drive: live climate summary, gear and ignition from VHAL, drawn gauges,
+  odometer
+- Climate: temperature, fan and A/C per seat (driver, passenger), cabin
+  power; writes go to the VHAL and the screen follows its echo
+- Audio: volume and mute per volume group, per audio zone (cabin, rear seats)
+- Driving restrictions: the Music list trims to the host's
+  `ConstraintManager` list limit while moving, and the parked-only tools
+  (Vendor Properties, Simulation, Dashboard) lock with an explanation
 - Go: destination picker on the host's real map, drawn route preview on
   an app-rendered surface, hand-off to the installed navigation app
 - Info: diagnostics with live vehicle info, dashboard, and a simulation
@@ -166,7 +199,9 @@ system image with `android_app_import`.
 
 ## Running it
 
-Requires Android Studio and an AAOS emulator (API 33+).
+Requires Android Studio and an AAOS emulator with API 35+ and a test-keys
+(userdebug) image. The automotive module's minSdk is 35, because
+`:vehicle-core` uses the Android 15 `CarPropertyManager` API.
 
 ```bash
 git clone https://github.com/SwapnilCrafts/smart-aaos.git
@@ -194,10 +229,19 @@ adb shell cmd location set-location-enabled true --user 10
 adb emu geo fix 72.8777 19.0760
 ```
 
-### Optional: real RPM, odometer and VIN
+### Real RPM, odometer and VIN
 
-These three need the app installed as a privileged system app. One-time
-setup per emulator:
+With the platform keystore in place (above) these are live on a normal
+install. The user-0 service also needs the runtime speed and energy grants in
+user 0, where no dialog can appear:
+
+```bash
+adb shell pm grant --user 0 com.swapnil.smart.aaos android.car.permission.CAR_SPEED
+adb shell pm grant --user 0 com.swapnil.smart.aaos android.car.permission.CAR_ENERGY
+```
+
+The older route, still useful for a release-keys image, is a privileged
+system app install. One-time setup per emulator:
 
 ```bash
 # boot the AVD writable (needs a userdebug image and a few GB free)
@@ -238,10 +282,12 @@ Every command, with a description of what it does and why, is collected in
   dashboard). A real app declares exactly one category, and a dashboard
   is not a third-party category at all. Kept combined on purpose, to
   cover more of the platform surface in one project.
-- **RPM, odometer and VIN need a privileged install** to be live
-  (`tools/install-as-privileged-app.sh`, undo with `tools/revert-privileged-app.sh`).
-  On a normal install they fall back to simulated values — a permission
-  boundary, not a missing feature. Everything else is live either way.
+- **RPM, odometer, VIN, climate and audio need platform signing** (the
+  default build, with the keystore) or a privileged install
+  (`tools/install-as-privileged-app.sh`). With a debug key they fall back to
+  simulated values or an "unavailable" screen: a permission boundary, not a
+  missing feature. The platform key is the public AOSP test key, so this only
+  works on test-keys images like the emulator.
   Usefully, the privileged install is one-time: an ordinary
   `installDebug` afterwards keeps the privileged permissions, because the
   package counts as an updated system app.

@@ -33,7 +33,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.swapnil.smart.aaos.hvac.data.HvacZone
+import com.swapnil.smart.aaos.core.climate.HvacPresenter
+import com.swapnil.smart.aaos.core.climate.HvacStatus
+import com.swapnil.smart.aaos.core.climate.HvacUiState
+import com.swapnil.smart.aaos.core.climate.HvacZone
+import com.swapnil.smart.aaos.core.climate.ZoneUiState
 import java.util.Locale
 
 /** Car touch targets are larger than phone ones: gloves, vibration, glance-only use. */
@@ -41,14 +45,15 @@ private val TouchTarget = 88.dp
 
 @Composable
 fun HvacRoute(viewModel: HvacViewModel = hiltViewModel()) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val presenter = viewModel.presenter
+    val state by presenter.uiState.collectAsStateWithLifecycle()
     HvacScreen(
         state = state,
-        onTemperatureStep = viewModel::onTemperatureStep,
-        onFanStep = viewModel::onFanStep,
-        onAcToggle = viewModel::onAcToggle,
-        onPowerToggle = viewModel::onPowerToggle,
-        onMessageShown = viewModel::onMessageShown,
+        onTemperatureStep = presenter::onTemperatureStep,
+        onFanStep = presenter::onFanStep,
+        onAcToggle = presenter::onAcToggle,
+        onPowerToggle = presenter::onPowerToggle,
+        onMessageShown = presenter::onMessageShown,
     )
 }
 
@@ -56,8 +61,8 @@ fun HvacRoute(viewModel: HvacViewModel = hiltViewModel()) {
 fun HvacScreen(
     state: HvacUiState,
     onTemperatureStep: (HvacZone, Int) -> Unit,
-    onFanStep: (Int) -> Unit,
-    onAcToggle: () -> Unit,
+    onFanStep: (HvacZone, Int) -> Unit,
+    onAcToggle: (HvacZone) -> Unit,
     onPowerToggle: () -> Unit,
     onMessageShown: () -> Unit,
 ) {
@@ -91,63 +96,69 @@ fun HvacScreen(
 private fun ClimatePanel(
     state: HvacUiState,
     onTemperatureStep: (HvacZone, Int) -> Unit,
-    onFanStep: (Int) -> Unit,
-    onAcToggle: () -> Unit,
+    onFanStep: (HvacZone, Int) -> Unit,
+    onAcToggle: (HvacZone) -> Unit,
     onPowerToggle: () -> Unit,
 ) {
-    val enabled = state.cabinControlsEnabled
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        state.zones.firstOrNull { it.zone == HvacZone.DRIVER }?.let {
-            ZoneControl(it, onTemperatureStep)
-        }
+        state.zone(HvacZone.DRIVER)?.let { ZoneControl(it, onTemperatureStep, onFanStep, onAcToggle) }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            ToggleButton(label = if (state.powerOn) "Climate ON" else "Climate OFF", on = state.powerOn, enabled = true, onClick = onPowerToggle)
-            ToggleButton(label = "A/C", on = state.acOn, enabled = enabled, onClick = onAcToggle)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StepButton("–", enabled && state.canFanDown) { onFanStep(-1) }
-                Text(
-                    text = "Fan ${state.fanSpeed ?: "–"}",
-                    style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                )
-                StepButton("+", enabled && state.canFanUp) { onFanStep(+1) }
-            }
-        }
+        ToggleButton(
+            label = if (state.powerOn) "Climate ON" else "Climate OFF",
+            on = state.powerOn,
+            enabled = true,
+            onClick = onPowerToggle,
+        )
 
-        state.zones.firstOrNull { it.zone == HvacZone.PASSENGER }?.let {
-            ZoneControl(it, onTemperatureStep)
-        }
+        state.zone(HvacZone.PASSENGER)?.let { ZoneControl(it, onTemperatureStep, onFanStep, onAcToggle) }
     }
 }
 
+/** One seat's controls. HVAC_TEMPERATURE_SET, _FAN_SPEED and _AC_ON are all per seat. */
 @Composable
-private fun ZoneControl(zone: ZoneUiState, onStep: (HvacZone, Int) -> Unit) {
+private fun ZoneControl(
+    zone: ZoneUiState,
+    onTemperatureStep: (HvacZone, Int) -> Unit,
+    onFanStep: (HvacZone, Int) -> Unit,
+    onAcToggle: (HvacZone) -> Unit,
+) {
     val enabled = zone.enabled
     Card {
         Column(
-            modifier = Modifier.padding(24.dp).width(220.dp),
+            modifier = Modifier.padding(24.dp).width(300.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = if (zone.zone == HvacZone.DRIVER) "Driver" else "Passenger",
-                style = MaterialTheme.typography.titleLarge,
+            Text(text = HvacPresenter.zoneLabel(zone.zone), style = MaterialTheme.typography.titleLarge)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StepButton("–", enabled && zone.canDecrease) { onTemperatureStep(zone.zone, -1) }
+                Text(
+                    text = zone.setpoint?.let { String.format(Locale.US, "%.1f°", it) } ?: "–",
+                    fontSize = 44.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                StepButton("+", enabled && zone.canIncrease) { onTemperatureStep(zone.zone, +1) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StepButton("–", enabled && zone.canFanDown) { onFanStep(zone.zone, -1) }
+                Text(
+                    text = "Fan ${zone.fanSpeed ?: "–"}",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                StepButton("+", enabled && zone.canFanUp) { onFanStep(zone.zone, +1) }
+            }
+            Spacer(Modifier.height(4.dp))
+            ToggleButton(
+                label = "A/C",
+                on = zone.acOn == true,
+                enabled = enabled && zone.acOn != null,
+                onClick = { onAcToggle(zone.zone) },
             )
-            Spacer(Modifier.height(16.dp))
-            StepButton("+", enabled && zone.canIncrease) { onStep(zone.zone, +1) }
-            Text(
-                text = zone.setpoint?.let { String.format(Locale.US, "%.1f°", it) } ?: "–",
-                fontSize = 56.sp,
-                modifier = Modifier.padding(vertical = 16.dp),
-            )
-            StepButton("–", enabled && zone.canDecrease) { onStep(zone.zone, -1) }
         }
     }
 }
@@ -177,18 +188,19 @@ private fun HvacScreenPreview() {
             state = HvacUiState(
                 status = HvacStatus.Ready,
                 powerOn = true,
-                cabinControlsEnabled = true,
-                acOn = true,
-                fanSpeed = 3,
-                canFanUp = true,
-                canFanDown = true,
                 zones = listOf(
-                    ZoneUiState(HvacZone.DRIVER, 21.5f, enabled = true, canIncrease = true, canDecrease = true),
-                    ZoneUiState(HvacZone.PASSENGER, 23.0f, enabled = false, canIncrease = true, canDecrease = true),
+                    ZoneUiState(
+                        HvacZone.DRIVER, 21.5f, enabled = true, canIncrease = true, canDecrease = true,
+                        acOn = true, fanSpeed = 3, canFanUp = true, canFanDown = true,
+                    ),
+                    ZoneUiState(
+                        HvacZone.PASSENGER, 23.0f, enabled = false, canIncrease = true, canDecrease = true,
+                        acOn = false, fanSpeed = 2, canFanUp = true, canFanDown = true,
+                    ),
                 ),
             ),
             onTemperatureStep = { _, _ -> },
-            onFanStep = {},
+            onFanStep = { _, _ -> },
             onAcToggle = {},
             onPowerToggle = {},
             onMessageShown = {},

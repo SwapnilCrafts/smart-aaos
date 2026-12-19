@@ -1,4 +1,4 @@
-package com.swapnil.smart.aaos.hvac.data
+package com.swapnil.smart.aaos.core.climate
 
 import kotlin.math.roundToInt
 
@@ -55,8 +55,10 @@ data class HvacState(
      * area 4 = passenger), so one zone can be off while the other runs.
      */
     val power: Map<HvacZone, Boolean> = emptyMap(),
-    val acOn: Boolean? = null,
-    val fanSpeed: Int? = null,
+    /** HVAC_AC_ON per zone. Per seat on the emulator (areas 1, 4, 0x10, 0x20, 0x40). */
+    val acOn: Map<HvacZone, Boolean> = emptyMap(),
+    /** HVAC_FAN_SPEED per zone, also per seat on the emulator. */
+    val fanSpeed: Map<HvacZone, Int> = emptyMap(),
     val fanRange: IntRange = 1..6,
     val temperatures: Map<HvacZone, Float> = emptyMap(),
     val temperatureRange: TemperatureRange = TemperatureRange.DEFAULT,

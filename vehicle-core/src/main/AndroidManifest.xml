@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Permissions the controllers need. They merge into every app that uses this
+  library, but are only GRANTED to a platform-signed or privileged app: all
+  three are protectionLevel signature|privileged.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- HVAC_* properties (CarHvacController) -->
+    <uses-permission android:name="android.car.permission.CONTROL_CAR_CLIMATE" />
+    <!-- setGroupVolume (CarAudioServiceController) -->
+    <uses-permission android:name="android.car.permission.CAR_CONTROL_AUDIO_VOLUME" />
+    <!-- setVolumeGroupMute, zone and group queries -->
+    <uses-permission android:name="android.car.permission.CAR_CONTROL_AUDIO_SETTINGS" />
+
+</manifest>

@@ -3,6 +3,7 @@ package com.swapnil.smart.aaos.ui.screens
 import android.util.Log
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.ItemList
@@ -14,6 +15,12 @@ import androidx.car.app.model.TabContents
 import androidx.car.app.model.TabTemplate
 import androidx.car.app.model.Template
 import androidx.core.graphics.drawable.IconCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.swapnil.smart.aaos.core.climate.HvacConnection
+import com.swapnil.smart.aaos.core.climate.HvacState
+import com.swapnil.smart.aaos.core.climate.HvacZone
 import com.swapnil.smart.aaos.media.SongRepository
 import com.swapnil.smart.aaos.ui.NavigationCallback
 import com.swapnil.smart.aaos.ui.AppIcons
@@ -22,10 +29,14 @@ import com.swapnil.smart.aaos.utils.AlbumArtLoader
 import com.swapnil.smart.aaos.utils.CarLocationProvider
 import com.swapnil.smart.aaos.utils.VehicleAlert
 import com.swapnil.smart.aaos.vehicle.UxRestrictionsRepository
+import com.swapnil.smart.aaos.vehicle.VehicleControls
 import com.swapnil.smart.aaos.vehicle.VehiclePermissions
 import com.swapnil.smart.aaos.vehicle.VehicleRepository
 import com.swapnil.smart.aaos.viewmodel.CarViewModelStore
 import com.swapnil.smart.aaos.viewmodel.VehicleViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 class HomeScreen(carContext: CarContext) : Screen(carContext) {
@@ -39,6 +50,9 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
     private var previousGeo: String = ""
 
     private var activeTabId = TAB_DRIVE
+
+    private val climate = VehicleControls.climate(carContext)
+    private var climateSummary: String? = null
 
     init {
         VehicleRepository.connect(carContext)
@@ -75,6 +89,17 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
         // Live gauges on the Drive tab.
         viewModel.speed.observe(this) { if (it != previousSpeed) { previousSpeed = it; if (activeTabId == TAB_DRIVE) invalidate() } }
         viewModel.gear.observe(this) { if (it != previousGeo) { previousGeo = it ?: ""; if (activeTabId == TAB_DRIVE) invalidate() } }
+
+        // Climate summary on the Drive tab. Mapped to the summary text first,
+        // so a VHAL event that changes nothing visible causes no rebuild.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                climate.state.map(::summarize).distinctUntilChanged().collect {
+                    climateSummary = it
+                    if (activeTabId == TAB_DRIVE) invalidate()
+                }
+            }
+        }
 
         NavigationCallback.onPlaySong = { song ->
             screenManager.push(PlayerScreen(carContext, song, {}))
@@ -189,6 +214,22 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
         val statusList = ItemList.Builder()
             .addItem(
                 Row.Builder()
+                    .setTitle("Climate")
+                    .addText(climateSummary ?: "Temperature  ·  fan  ·  A/C per seat")
+                    .setBrowsable(true)
+                    .setOnClickListener { screenManager.push(ClimateScreen(carContext)) }
+                    .build()
+            )
+            .addItem(
+                Row.Builder()
+                    .setTitle("Audio")
+                    .addText("Volume per zone  ·  cabin and rear seats")
+                    .setBrowsable(true)
+                    .setOnClickListener { screenManager.push(AudioZonesScreen(carContext)) }
+                    .build()
+            )
+            .addItem(
+                Row.Builder()
                     .setTitle(if (isMoving) "Mode: Driving" else "Mode: Parked")
                     .addText(if (isMoving) "Tap to park the vehicle" else "Tap to start driving")
                     .setOnClickListener {
@@ -237,13 +278,48 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
     }
 
 
+    private fun summarize(s: HvacState): String? {
+        if (s.connection != HvacConnection.Connected) return null
+        if (s.power.isNotEmpty() && s.power.values.none { it }) return "Off"
+        fun t(zone: HvacZone) = s.temperatures[zone]?.let { String.format(Locale.US, "%.1f°", it) } ?: "–"
+        val fan = s.fanSpeed[HvacZone.DRIVER]?.let { "  ·  fan $it" }.orEmpty()
+        val ac = if (s.acOn.values.any { it }) "  ·  A/C" else ""
+        return "${t(HvacZone.DRIVER)}  |  ${t(HvacZone.PASSENGER)}$fan$ac"
+    }
+
     /** True when interactive rows should be inert: platform restriction or motion. */
     private fun isRestricted(): Boolean =
         viewModel.isInteractionRestricted.value == true
 
+    /**
+     * The most list rows the host will show. Hosts cut longer lists, more
+     * aggressively while driving, so the app trims to this itself and says
+     * so instead of letting rows silently vanish.
+     */
+    private val listLimit: Int by lazy {
+        try {
+            carContext.getCarService(ConstraintManager::class.java)
+                .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+        } catch (e: Exception) {
+            Log.d("SmartAAOS_UXR", "ConstraintManager unavailable: ${e.message}")
+            DEFAULT_LIST_LIMIT
+        }.also { Log.d("SmartAAOS_UXR", "host list limit = $it") }
+    }
+
     private fun buildMusicTab(isMoving: Boolean): Template {
         val listBuilder = ItemList.Builder()
-        SongRepository.songs.forEachIndexed { index, song ->
+        val restricted = isRestricted()
+        // While driving, show at most the host's list limit (minus the note row).
+        val songs = if (restricted) SongRepository.songs.take(listLimit - 1) else SongRepository.songs
+        if (restricted) {
+            listBuilder.addItem(
+                Row.Builder()
+                    .setTitle("Driving: showing ${songs.size} of ${SongRepository.songs.size}")
+                    .addText("Use voice to play anything else")
+                    .build()
+            )
+        }
+        songs.forEachIndexed { index, song ->
             val icon = CarIcon.Builder(
                 IconCompat.createWithBitmap(
                     AlbumArtLoader.generatePlaceholder(
@@ -256,10 +332,10 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
                 .setTitle(song.title)
                 .addText("${song.artist}  ·  ${song.album}")
                 .setImage(icon)
-            if (!isRestricted()) {
-                rowBuilder.setOnClickListener {
-                    screenManager.push(PlayerScreen(carContext, song, {}))
-                }
+            // Starting a song is one glanceable tap, so it stays allowed while
+            // driving; the restriction is the shorter list, not dead rows.
+            rowBuilder.setOnClickListener {
+                screenManager.push(PlayerScreen(carContext, song, {}))
             }
             listBuilder.addItem(rowBuilder.build())
         }
@@ -302,6 +378,20 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
             .build()
     }
 
+    /**
+     * A row for a screen that needs attention (tools, lists of numbers): tappable
+     * when parked, inert with an explanation while driving.
+     */
+    private fun parkedOnlyRow(title: String, text: String, open: () -> Screen): Row {
+        val row = Row.Builder().setTitle(title)
+        if (isRestricted()) {
+            row.addText("Available when parked")
+        } else {
+            row.addText(text).setOnClickListener { screenManager.push(open()) }
+        }
+        return row.build()
+    }
+
     private fun buildInfoTab(): Template {
         val infoList = ItemList.Builder()
             .addItem(
@@ -328,18 +418,14 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
                     .build()
             )
             .addItem(
-                Row.Builder()
-                    .setTitle("Vendor Properties")
-                    .addText("Custom VHAL properties  ·  drive mode")
-                    .setOnClickListener { screenManager.push(VendorPropertiesScreen(carContext)) }
-                    .build()
+                parkedOnlyRow("Vendor Properties", "Custom VHAL properties  ·  drive mode") {
+                    VendorPropertiesScreen(carContext)
+                }
             )
             .addItem(
-                Row.Builder()
-                    .setTitle("Simulation")
-                    .addText("Trigger overspeed  ·  faults  ·  alerts")
-                    .setOnClickListener { screenManager.push(SimulationScreen(carContext)) }
-                    .build()
+                parkedOnlyRow("Simulation", "Trigger overspeed  ·  faults  ·  alerts") {
+                    SimulationScreen(carContext)
+                }
             )
 
         val templateBuilder = ListTemplate.Builder()
@@ -368,5 +454,8 @@ class HomeScreen(carContext: CarContext) : Screen(carContext) {
         const val TAB_MUSIC = "music"
         const val TAB_NAV = "nav"
         const val TAB_INFO = "info"
+
+        /** Car App Library's documented minimum for list content. */
+        private const val DEFAULT_LIST_LIMIT = 6
     }
 }

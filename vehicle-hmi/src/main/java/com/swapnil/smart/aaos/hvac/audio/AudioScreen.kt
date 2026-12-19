@@ -35,18 +35,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.swapnil.smart.aaos.core.audio.AudioStatus
+import com.swapnil.smart.aaos.core.audio.AudioUiState
+import com.swapnil.smart.aaos.core.audio.GroupKey
+import com.swapnil.smart.aaos.core.audio.VolumeGroupUi
+import com.swapnil.smart.aaos.core.audio.ZoneTab
+import com.swapnil.smart.aaos.hvac.ui.AudioViewModel
 import kotlin.math.roundToInt
 
 @Composable
 fun AudioRoute(viewModel: AudioViewModel = hiltViewModel()) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val presenter = viewModel.presenter
+    val state by presenter.uiState.collectAsStateWithLifecycle()
     AudioScreen(
         state = state,
-        onZoneSelected = viewModel::onZoneSelected,
-        onVolumeChange = viewModel::onVolumeChange,
-        onVolumeChangeFinished = viewModel::onVolumeChangeFinished,
-        onMuteToggle = viewModel::onMuteToggle,
-        onMessageShown = viewModel::onMessageShown,
+        onZoneSelected = presenter::onZoneSelected,
+        onVolumeChange = presenter::onVolumeChange,
+        onVolumeChangeFinished = presenter::onVolumeChangeFinished,
+        onMuteToggle = presenter::onMuteToggle,
+        onMessageShown = presenter::onMessageShown,
     )
 }
 

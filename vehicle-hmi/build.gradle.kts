@@ -97,6 +97,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":vehicle-core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
 

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -54,6 +55,17 @@
     <!-- privileged: every custom vendor property (see VendorProperties.kt) -->
     <uses-permission android:name="android.car.permission.CAR_VENDOR_EXTENSION" />
 
+    <!--
+      signature|privileged|development. Lets VehicleDataService be a singleUser
+      service: one instance in user 0 shared by every driver profile, instead
+      of one per user. Granted here by platform signing.
+    -->
+    <uses-permission
+        android:name="android.permission.INTERACT_ACROSS_USERS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Climate and car audio permissions merge in from :vehicle-core. -->
+
     <!-- Navigation/map template capabilities (car-app 1.7.0) -->
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
     <uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
@@ -87,9 +99,18 @@
                 android:value=".car.SmartCarAppService" />
 
         </activity>
+        <!--
+          singleUser: AAOS runs the headless system user 0 underneath the
+          driver (user 10, 11, ... per profile). A singleUser service always
+          runs in user 0, so a driver switch does not tear down the VHAL
+          subscriptions, and every profile's UI binds the same instance. Only
+          honoured when the app holds INTERACT_ACROSS_USERS; without it the
+          flag is ignored and each user gets its own instance.
+        -->
         <service
             android:name=".vehicle.VehicleDataService"
             android:exported="true"
+            android:singleUser="true"
             android:permission="com.swapnil.smart.aaos.PLAY_SONG">
             <intent-filter>
                 <action android:name="com.swapnil.smart.aaos.IVehicleDataService" />

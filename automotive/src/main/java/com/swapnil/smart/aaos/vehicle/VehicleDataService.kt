@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.os.RemoteCallbackList
 import android.os.RemoteException
 import android.util.Log
@@ -15,6 +16,9 @@ class VehicleDataService : Service() {
 
     companion object {
         private const val TAG = "SmartAAOS_AIDL"
+
+        /** uid = userId * 100000 + appId (UserHandle.PER_USER_RANGE); getIdentifier() is @SystemApi. */
+        private val userId: Int get() = Process.myUid() / 100_000
     }
 
     // ✅ Fallback simulated vehicle data (used only when VHAL is unavailable)
@@ -268,7 +272,9 @@ class VehicleDataService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Log.d(TAG, "VehicleDataService created")
+        // singleUser (see the manifest): expect user 0 here while the UI runs
+        // as the driver, user 10.
+        Log.d(TAG, "VehicleDataService created in user $userId uid ${Process.myUid()}")
         halManager = VehicleHalManager(this)
 
         // Subscribe to the VHAL and forward each event to our clients, rather
@@ -287,7 +293,7 @@ class VehicleDataService : Service() {
 
     // ✅ Return binder to clients
     override fun onBind(intent: Intent): IBinder {
-        Log.d(TAG, "Client connected to VehicleDataService")
+        Log.d(TAG, "Client connected to VehicleDataService (service user $userId)")
         return binder
     }
 

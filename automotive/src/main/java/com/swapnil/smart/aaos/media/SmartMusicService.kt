@@ -158,7 +158,7 @@ class SmartMusicService : MediaBrowserServiceCompat() {
     /** Pauses without releasing focus or the session (used for transient loss too). */
     // MediaStyle notifications attached to a MediaSession are exempt from the
     // Android 13 POST_NOTIFICATIONS requirement; lint cannot see that.
-    @SuppressLint("MissingPermission")
+    @SuppressLint("MissingPermission", "NotificationPermission")
     private fun pausePlayback() {
         exoPlayer.pause()
         stopProgressTimer()

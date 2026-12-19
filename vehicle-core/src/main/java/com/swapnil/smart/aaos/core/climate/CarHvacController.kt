@@ -1,4 +1,4 @@
-package com.swapnil.smart.aaos.hvac.data
+package com.swapnil.smart.aaos.core.climate
 
 import android.car.Car
 import android.car.VehicleAreaSeat
@@ -8,17 +8,14 @@ import android.car.hardware.CarPropertyValue
 import android.car.hardware.property.CarPropertyManager
 import android.content.Context
 import android.util.Log
-import com.swapnil.smart.aaos.hvac.di.IoDispatcher
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * [HvacController] backed by the Vehicle HAL.
@@ -34,13 +31,14 @@ import javax.inject.Singleton
  * so a driver lookup is "the area containing the ROW_1_LEFT bit", never an
  * equality test against ROW_1_LEFT.
  *
- * Application-scoped singleton: the Car connection lives as long as the
- * process, which for a system HVAC app is the intended lifetime.
+ * Create ONE per process, with the application context: the Car connection
+ * lives as long as the process, which for a system app is the intended
+ * lifetime. Each app owns that singleton (Hilt in vehicle-hmi, a holder object
+ * in Smart AAOS), so this class has no DI annotations.
  */
-@Singleton
-class CarHvacController @Inject constructor(
-    @ApplicationContext context: Context,
-    @IoDispatcher private val io: CoroutineDispatcher,
+class CarHvacController(
+    context: Context,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : HvacController {
 
     private val _state = MutableStateFlow(HvacState())
@@ -52,8 +50,8 @@ class CarHvacController @Inject constructor(
     /** Resolved VHAL area per property; null = property not available to us. */
     private data class Areas(
         val power: Map<HvacZone, Int> = emptyMap(),
-        val ac: Int? = null,
-        val fan: Int? = null,
+        val ac: Map<HvacZone, Int> = emptyMap(),
+        val fan: Map<HvacZone, Int> = emptyMap(),
         val temperature: Map<HvacZone, Int> = emptyMap(),
     )
 
@@ -104,8 +102,8 @@ class CarHvacController @Inject constructor(
 
         val resolved = Areas(
             power = powerConfig?.zoneAreas().orEmpty(),
-            ac = acConfig?.driverArea(),
-            fan = fanConfig?.driverArea(),
+            ac = acConfig?.zoneAreas().orEmpty(),
+            fan = fanConfig?.zoneAreas().orEmpty(),
             temperature = buildMap {
                 tempConfig?.areaContaining(VehicleAreaSeat.SEAT_ROW_1_LEFT)?.let { put(HvacZone.DRIVER, it) }
                 tempConfig?.areaContaining(VehicleAreaSeat.SEAT_ROW_1_RIGHT)?.let { put(HvacZone.PASSENGER, it) }
@@ -119,7 +117,7 @@ class CarHvacController @Inject constructor(
             it.copy(
                 connection = HvacConnection.Connected,
                 temperatureRange = tempConfig?.let(::temperatureRangeOf) ?: TemperatureRange.DEFAULT,
-                fanRange = fanConfig?.let { cfg -> fanRangeOf(cfg, resolved.fan) } ?: it.fanRange,
+                fanRange = fanConfig?.let { cfg -> fanRangeOf(cfg, resolved.fan[HvacZone.DRIVER]) } ?: it.fanRange,
             )
         }
 
@@ -151,25 +149,20 @@ class CarHvacController @Inject constructor(
     private fun applyValue(propertyId: Int, areaId: Int, value: Any?) {
         val a = areas
         _state.update { s ->
+            // A global area maps to both zones, so one event can update two.
+            fun <T> Map<HvacZone, T>.merge(areasByZone: Map<HvacZone, Int>, v: T?): Map<HvacZone, T> {
+                val zones = areasByZone.filterValues { it == areaId }.keys
+                return if (v == null || zones.isEmpty()) this else this + zones.associateWith { v }
+            }
             when (propertyId) {
-                VehiclePropertyIds.HVAC_POWER_ON -> {
-                    val on = value as? Boolean
-                    val zones = a.power.filterValues { it == areaId }.keys
-                    if (on != null && zones.isNotEmpty()) {
-                        s.copy(power = s.power + zones.associateWith { on })
-                    } else s
-                }
+                VehiclePropertyIds.HVAC_POWER_ON ->
+                    s.copy(power = s.power.merge(a.power, value as? Boolean))
                 VehiclePropertyIds.HVAC_AC_ON ->
-                    if (areaId == a.ac) s.copy(acOn = value as? Boolean) else s
+                    s.copy(acOn = s.acOn.merge(a.ac, value as? Boolean))
                 VehiclePropertyIds.HVAC_FAN_SPEED ->
-                    if (areaId == a.fan) s.copy(fanSpeed = (value as? Number)?.toInt()) else s
-                VehiclePropertyIds.HVAC_TEMPERATURE_SET -> {
-                    val zone = a.temperature.entries.firstOrNull { it.value == areaId }?.key
-                    val celsius = (value as? Number)?.toFloat()
-                    if (zone != null && celsius != null) {
-                        s.copy(temperatures = s.temperatures + (zone to celsius))
-                    } else s
-                }
+                    s.copy(fanSpeed = s.fanSpeed.merge(a.fan, (value as? Number)?.toInt()))
+                VehiclePropertyIds.HVAC_TEMPERATURE_SET ->
+                    s.copy(temperatures = s.temperatures.merge(a.temperature, (value as? Number)?.toFloat()))
                 else -> s
             }
         }
@@ -188,11 +181,11 @@ class CarHvacController @Inject constructor(
             .firstOrNull { it.isFailure } ?: Result.success(Unit)
     }
 
-    override suspend fun setAc(on: Boolean) =
-        write(Boolean::class.javaObjectType, VehiclePropertyIds.HVAC_AC_ON, areas.ac, on)
+    override suspend fun setAc(zone: HvacZone, on: Boolean) =
+        write(Boolean::class.javaObjectType, VehiclePropertyIds.HVAC_AC_ON, areas.ac[zone], on)
 
-    override suspend fun setFanSpeed(speed: Int) =
-        write(Int::class.javaObjectType, VehiclePropertyIds.HVAC_FAN_SPEED, areas.fan, speed)
+    override suspend fun setFanSpeed(zone: HvacZone, speed: Int) =
+        write(Int::class.javaObjectType, VehiclePropertyIds.HVAC_FAN_SPEED, areas.fan[zone], speed)
 
     override suspend fun setTemperature(zone: HvacZone, celsius: Float) =
         write(
@@ -245,10 +238,6 @@ class CarHvacController @Inject constructor(
         (areaContaining(VehicleAreaSeat.SEAT_ROW_1_LEFT) ?: single)?.let { put(HvacZone.DRIVER, it) }
         (areaContaining(VehicleAreaSeat.SEAT_ROW_1_RIGHT) ?: single)?.let { put(HvacZone.PASSENGER, it) }
     }
-
-    /** Driver's area for cabin-wide controls, or the global area (0). */
-    private fun CarPropertyConfig<*>.driverArea(): Int? =
-        areaContaining(VehicleAreaSeat.SEAT_ROW_1_LEFT) ?: areaIds.firstOrNull()
 
     // AreaIdConfig.minValue/maxValue are deprecated in API 36 in favour of
     // CarPropertyManager.getMinMaxSupportedValue, which does not exist on API 35
