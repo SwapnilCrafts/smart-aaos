@@ -1152,20 +1152,40 @@ area 4 only (`set HVAC_FAN_SPEED area=4 -> 4`, `set HVAC_AC_ON area=4 -> false`)
 Fan taps go through the same pending-target logic as temperature, so two fast
 taps are two steps.
 
-### Template rules that shaped the Climate screen
+### A refreshed list jumps to the top: controls must not scroll
 
-Read from the car-app 1.7.0 bytecode (`ActionsConstraints`, `Row$Builder`):
+The first Climate screen was a `ListTemplate`: per seat a temperature row and
+a fan row, each with "-"/"+" row actions, plus an A/C toggle row. Template
+rules forced that shape (car-app 1.7.0 bytecode):
 
-- `ACTIONS_CONSTRAINTS_ROW`: at most 2 actions, both may have custom titles,
-  only `TYPE_CUSTOM`. So temperature and fan are rows with "-" and "+".
-  `Row.addAction` needs Car API 6; the screen checks `carAppApiLevel`.
-- "If a row contains a toggle, it must not have a secondary action set" and
-  no click listener either. So A/C is its own toggle row.
-- Six rows keeps the screen inside the list limit hosts apply while driving;
-  cabin power went to the header action strip.
+- `ACTIONS_CONSTRAINTS_ROW`: at most 2 actions per row, `TYPE_CUSTOM` only;
+  `Row.addAction` needs Car API 6.
+- "If a row contains a toggle, it must not have a secondary action set", and
+  no click listener either.
 
-The templates host draws row actions as full-width buttons under the row,
-which makes large touch targets, good for a car display.
+The host draws row actions as full-width buttons *under* the row, so each row
+was ~210 px tall with ~340 px of list visible. Reaching A/C meant scrolling.
+Then every state change (the tap, the VHAL echo ~2 s later, a change from the
+system bar) calls `invalidate()`, and **this host scrolls a refreshed list
+back to the top**. Reproduced: scrolled to A/C, tapped, the list was back at
+Driver/Temperature. The user tapping A/C lost it after every tap.
+
+There is no scroll-position API in Car App Library, so the fix is a layout
+that never scrolls:
+
+- Climate: a `GridTemplate` of one seat, 5 tiles (Cooler, Warmer, Fan down,
+  Fan up, A/C). The host lays out 5 large tiles per row at 1280 px, so it
+  fits. The header strip (`ACTIONS_CONSTRAINTS_SIMPLE`: 2 actions, only 1
+  custom title) holds an icon-only power action (green when on) and the
+  titled seat switch. A 6th tile wrapped to a cut-off second row.
+- Audio: a grid with one tile per volume group (4 in the cabin), and a group
+  opens a 3-tile screen: Quieter, Louder, Mute.
+
+Verified on the emulator: A/C, two fast Warmer taps (22.5, then 23.0, system
+bar 73 °F) and the Passenger switch, with nothing moving between taps.
+
+General rule for template apps: anything the user taps repeatedly, on a
+screen that refreshes from live data, must fit without scrolling.
 
 ### singleUser: the service runs in user 0, the UI in user 10
 
