@@ -1,5 +1,7 @@
 package com.swapnil.smart.aaos.hvac.di
 
+import com.swapnil.smart.aaos.hvac.audio.CarAudioController
+import com.swapnil.smart.aaos.hvac.audio.CarAudioServiceController
 import com.swapnil.smart.aaos.hvac.data.CarHvacController
 import com.swapnil.smart.aaos.hvac.data.HvacController
 import dagger.Binds
@@ -21,6 +23,9 @@ abstract class HvacModule {
 
     @Binds
     abstract fun bindHvacController(impl: CarHvacController): HvacController
+
+    @Binds
+    abstract fun bindCarAudioController(impl: CarAudioServiceController): CarAudioController
 
     companion object {
         @Provides

@@ -7,5 +7,8 @@
     <privapp-permissions package="com.swapnil.smart.aaos.hvac">
         <!-- read + write every HVAC_* VHAL property -->
         <permission name="android.car.permission.CONTROL_CAR_CLIMATE"/>
+        <!-- car audio: group volume/mute, zone enumeration -->
+        <permission name="android.car.permission.CAR_CONTROL_AUDIO_VOLUME"/>
+        <permission name="android.car.permission.CAR_CONTROL_AUDIO_SETTINGS"/>
     </privapp-permissions>
 </permissions>

@@ -13,9 +13,17 @@
     -->
     <uses-permission android:name="android.car.permission.CONTROL_CAR_CLIMATE" />
 
+    <!--
+      Car audio, both signature|privileged:
+        CAR_CONTROL_AUDIO_VOLUME   - read/set group volume and mute, volume callback
+        CAR_CONTROL_AUDIO_SETTINGS - enumerate audio zones
+    -->
+    <uses-permission android:name="android.car.permission.CAR_CONTROL_AUDIO_VOLUME" />
+    <uses-permission android:name="android.car.permission.CAR_CONTROL_AUDIO_SETTINGS" />
+
     <application
         android:name=".HvacApplication"
-        android:label="Climate"
+        android:label="Vehicle"
         android:icon="@android:drawable/ic_menu_compass"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 

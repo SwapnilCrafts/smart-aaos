@@ -1006,6 +1006,67 @@ repeated taps build on each other (`HvacViewModel`).
 
 ---
 
+## Car audio zones from a Gradle-built system app
+
+Verified on the AAOS API 35 emulator, 2026-12-19 (`vehicle-hmi/`, Audio tab).
+
+### The SDK stub has almost none of CarAudioManager
+
+`platforms/android-36/optional/android.car.jar` exposes three methods:
+`isAudioFeatureEnabled` and register/unregister `CarVolumeCallback`. Zones,
+volume groups, `setGroupVolume` and `CarVolumeGroupInfo` are `@SystemApi`,
+so a Gradle module cannot compile against them.
+
+They are on the device. Pulling `/system/framework/android.car.jar` and
+running `dexdump` on its `classes.dex` lists `getAudioZoneIds()`,
+`getVolumeGroupInfosForZone(int)`, `setGroupVolume(int,int,int,int)`,
+`setVolumeGroupMute(int,int,boolean,int)` and the rest. (On this image the
+jar is in `/system/framework`, not in an apex.)
+
+Two ways across the gap:
+
+- **Inside AOSP:** `sdk_version: "system_current"` in `Android.bp` compiles
+  against the system API directly.
+- **In Gradle (this project):** one reflection wrapper, `CarAudioSystemApi`,
+  resolving each method once at connect time. A platform-signed app is exempt
+  from hidden-API enforcement at run time, so the calls succeed.
+
+### Permissions: platform signing again suffices
+
+`CAR_CONTROL_AUDIO_VOLUME` and `CAR_CONTROL_AUDIO_SETTINGS` are both
+`signature|privileged`. The platform-signed `/data` install shows
+`granted=true` for both, the same as `CONTROL_CAR_CLIMATE`. The
+`:automotive` app, debug-signed, gets
+`registerCarVolumeCallback rejected: SecurityException` for the same call.
+
+### What the emulator configures
+
+```
+zone 0 (primary)   4 volume groups   Media / Navigation / Calls / Alarm
+zone 1 (rear seat) 2 volume groups   plus an alternative zone config
+zone 2 (rear seat) 2 volume groups   plus an alternative zone config
+```
+
+Group names are config strings, so the app titles each group by the most
+recognisable usage routed through it (`AudioAttributes` from
+`CarVolumeGroupInfo`).
+
+### Index vs percent
+
+`cmd car_service set-group-volume 2 0 50` takes a **percentage**; the app
+reported gain **index** 19 of 0..40, not 20. The API works in gain-index
+steps, and the shell converts. Compare like with like when checking values.
+
+### Behaviour verified
+
+- Writes: slider release -> one `setGroupVolume`; mute -> `setVolumeGroupMute`.
+- Reads: an external `set-group-volume` arrived through `CarVolumeCallback`
+  and the slider moved by itself.
+- Concurrent use: changes made on the emulator screen by hand while the test
+  ran appeared in the log as normal writes, with no conflict.
+
+---
+
 ## Command reference
 
 ```bash
