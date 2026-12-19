@@ -957,6 +957,55 @@ platform build is changing CarSystemUI's *behaviour*, not its appearance.
 
 ---
 
+## Writing HVAC from a system app (`vehicle-hmi/`)
+
+Verified on the AAOS API 35 userdebug emulator, 2026-12-19.
+
+### Platform signing alone grants CONTROL_CAR_CLIMATE
+
+The permission is `signature|privileged`, defined by
+`com.android.car.updatable`:
+
+```bash
+adb shell dumpsys package permissions | grep -A3 'CONTROL_CAR_CLIMATE\]'
+#   sourcePackage=com.android.car.updatable
+#   prot=signature|privileged
+```
+
+A plain `adb install` of the platform-signed APK (code path under `/data/app`,
+no `SYSTEM`/`PRIVILEGED` flags) reports `granted=true`. The `signature` half
+is satisfied because the defining package is platform-signed on a test-keys
+image, so the priv-app + allowlist route is not needed for this permission.
+It *is* still how the app ships in an image (`vehicle-hmi/Android.bp`).
+
+### HVAC areas on the emulator are single seats
+
+```
+Resolved areas: power={DRIVER=1, PASSENGER=4}, ac=1, fan=1,
+                temperature={DRIVER=1, PASSENGER=4}
+```
+
+1 = `SEAT_ROW_1_LEFT`, 4 = `SEAT_ROW_1_RIGHT`. Production VHALs often use
+combined seat masks for a zone, so the app matches by bit, never by equality.
+
+### `HVAC_POWER_ON` is zoned
+
+First version wrote power to the driver area only and greyed out both zones.
+The system bar showed the truth: the driver temperature dimmed, the passenger
+stayed live. A "cabin" power button has to write every zone's area. Fixed, and
+covered by a unit test.
+
+### The VHAL is the single source of truth, in both directions
+
+- App write 17.0 -> 18.0 C: the CarSystemUI bar moved 63 -> 64 F on its own.
+- System bar +3 F on the passenger side: the app moved to 18.5 C on its own.
+
+The echo after a write took over 2 s on this emulator, under load. The app
+shows a pending setpoint meanwhile, so taps do not feel lost and quick
+repeated taps build on each other (`HvacViewModel`).
+
+---
+
 ## Command reference
 
 ```bash

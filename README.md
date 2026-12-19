@@ -103,6 +103,12 @@ Two modules, same `applicationId`:
 | `automotive` | Native AAOS head unit | `SmartCarAppService` -> `SmartSession` -> `HomeScreen` |
 | `app` | Phone + Android Auto | `MainActivity` + `PhoneCarAppService` |
 | `systemui-overlay` | Car System UI restyling | an RRO — resources only, no code |
+| `vehicle-hmi` | OEM-style climate app: platform-signed priv-app, Compose + Hilt, VHAL **writes** | `HvacActivity` (own package `com.swapnil.smart.aaos.hvac`) |
+
+`vehicle-hmi` setup: `tools/make-platform-keystore.sh` once, then
+`tools/install-hvac-system-app.sh` (needs a `-writable-system` AVD).
+`vehicle-hmi/Android.bp` shows how the same APK would be integrated into a
+system image with `android_app_import`.
 
 ---
 
