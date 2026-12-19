@@ -1,5 +1,6 @@
 package com.swapnil.smart.aaos.media
 
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
@@ -18,6 +19,7 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.session.MediaButtonReceiver
 import androidx.media3.common.AudioAttributes as Media3AudioAttributes
@@ -33,49 +35,63 @@ class SmartMusicService : MediaBrowserServiceCompat() {
     private lateinit var session: MediaSessionCompat
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var carAudioInfo: CarAudioInfo
-    private lateinit var audioManager: AudioManager        // ✅ add
-    private lateinit var audioFocusRequest: AudioFocusRequest // ✅ add
+    private lateinit var audioManager: AudioManager
     private var currentIndex = 0
+
+    /**
+     * Set when playback should start (or resume) as soon as focus arrives:
+     * after a transient loss (call, assistant) or a DELAYED grant. Without it,
+     * every AUDIOFOCUS_GAIN would start playback - including after the user
+     * paused during a call.
+     */
+    private var resumeOnFocusGain = false
 
     companion object {
         const val CHANNEL_ID = "smart_aaos_channel"
         const val NOTIFICATION_ID = 1
+        private const val TAG = "SmartAAOS"
     }
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_GAIN -> {
-                // came back from a call or assistant — resume
                 exoPlayer.volume = 1f
-                exoPlayer.play()
-                updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                Log.d("SmartAAOS", "Audio focus gained — resuming")
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    startPlayback()
+                    Log.d(TAG, "Audio focus gained - resuming")
+                } else {
+                    Log.d(TAG, "Audio focus gained - volume restored")
+                }
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
-                // lost focus permanently (another app took over) — stop
-                exoPlayer.pause()
-                updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
+                // Another app took over for good - stop and let it be.
+                resumeOnFocusGain = false
+                pausePlayback()
                 abandonAudioFocus()
-                Log.d("SmartAAOS", "Audio focus lost — pausing")
+                Log.d(TAG, "Audio focus lost - pausing")
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                // lost focus temporarily (phone call, assistant) — pause
-                exoPlayer.pause()
-                updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
-                Log.d("SmartAAOS", "Audio focus lost transient — pausing")
+                // Phone call, assistant - pause, and resume afterwards only if
+                // we were actually playing.
+                resumeOnFocusGain = exoPlayer.playWhenReady
+                pausePlayback()
+                Log.d(TAG, "Audio focus lost transient - pausing")
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                // notification sound etc — lower volume instead of pausing
+                // Navigation prompt, notification - lower volume instead of pausing
                 exoPlayer.volume = 0.2f
-                Log.d("SmartAAOS", "Audio focus duck — lowering volume")
+                Log.d(TAG, "Audio focus duck - lowering volume")
             }
         }
     }
-    // ✅ Request audio focus before playing
-    private fun requestAudioFocus(): Boolean {
-        audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
 
-        audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+    /**
+     * Built once: abandonAudioFocusRequest must receive the same request that
+     * was granted, so re-creating it on every play would leak the old one.
+     */
+    private val audioFocusRequest: AudioFocusRequest by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -85,48 +101,103 @@ class SmartMusicService : MediaBrowserServiceCompat() {
             .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener(audioFocusListener)
             .build()
-
-        val result = audioManager.requestAudioFocus(audioFocusRequest)
-        Log.d("SmartAAOS", "Audio focus request result: $result")
-        return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
-    // ✅ Abandon focus when stopping
+    /** Returns one of AUDIOFOCUS_REQUEST_GRANTED / _DELAYED / _FAILED. */
+    private fun requestAudioFocus(): Int {
+        val result = audioManager.requestAudioFocus(audioFocusRequest)
+        Log.d(TAG, "Audio focus request result: $result")
+        return result
+    }
+
     private fun abandonAudioFocus() {
-        if (::audioFocusRequest.isInitialized) {
-            audioManager.abandonAudioFocusRequest(audioFocusRequest)
-            Log.d("SmartAAOS", "Audio focus abandoned")
+        audioManager.abandonAudioFocusRequest(audioFocusRequest)
+        Log.d(TAG, "Audio focus abandoned")
+    }
+
+    /**
+     * The single path into "playing". Only reports STATE_PLAYING when focus
+     * was granted; a DELAYED grant (e.g. during a call) is remembered and
+     * acted on in AUDIOFOCUS_GAIN.
+     *
+     * Order matters: startForeground() comes BEFORE requestAudioFocus().
+     *  - Android 15 audio hardening denies focus to a process that is not in
+     *    the foreground ("AS.HardeningEnforcer: Focus request DENIED"). A
+     *    service started by voice or a media button has no visible activity,
+     *    so becoming a foreground service is what makes the request legal.
+     *  - A service started with startForegroundService() must call
+     *    startForeground() within seconds or the app is killed
+     *    (ForegroundServiceDidNotStartInTimeException), whatever focus says.
+     */
+    private fun startPlayback() {
+        startForegroundService()
+        when (requestAudioFocus()) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                // An active session is what the system routes media keys and
+                // the media centre to. Inactive sessions are ignored.
+                session.isActive = true
+                exoPlayer.play()
+                updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                startForegroundService() // refresh: the button now reads Pause
+                startProgressTimer()
+            }
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                session.isActive = true
+                resumeOnFocusGain = true
+                updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
+                Log.d(TAG, "Focus delayed - will start when granted")
+            }
+            else -> {
+                updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+                Log.w(TAG, "Focus denied - not playing")
+            }
         }
     }
+
+    /** Pauses without releasing focus or the session (used for transient loss too). */
+    // MediaStyle notifications attached to a MediaSession are exempt from the
+    // Android 13 POST_NOTIFICATIONS requirement; lint cannot see that.
+    @SuppressLint("MissingPermission")
+    private fun pausePlayback() {
+        exoPlayer.pause()
+        stopProgressTimer()
+        updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
+        // Leave the foreground but keep the notification, now showing "Play",
+        // so the user can resume - and can swipe it away.
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+        try {
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification())
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Could not update notification: ${e.message}")
+        }
+    }
+
     private val callback = object : MediaSessionCompat.Callback() {
 
         override fun onPlay() {
-            if (requestAudioFocus()) {      // ✅ only play if focus granted
-                exoPlayer.play()
-                updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                startForegroundService()
-            }
+            startPlayback()
         }
 
         override fun onPause() {
-            exoPlayer.pause()
-            stopProgressTimer()
-            abandonAudioFocus()             // ✅ release focus on pause
-            updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
+            resumeOnFocusGain = false
+            pausePlayback()
+            abandonAudioFocus()
         }
 
         override fun onStop() {
+            resumeOnFocusGain = false
             exoPlayer.stop()
             stopProgressTimer()
-            abandonAudioFocus()             // ✅ release focus on stop
+            abandonAudioFocus()
             updatePlaybackState(PlaybackStateCompat.STATE_STOPPED)
+            session.isActive = false
+            ServiceCompat.stopForeground(this@SmartMusicService, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
 
-        override fun onSkipToNext() {
-            currentIndex = (currentIndex + 1) % SongRepository.songs.size
-            playSong(currentIndex)
-        }
+        override fun onSkipToNext() = skipToNext()
 
         override fun onSkipToPrevious() {
             currentIndex = if (currentIndex - 1 < 0)
@@ -145,26 +216,34 @@ class SmartMusicService : MediaBrowserServiceCompat() {
 
         override fun onSeekTo(position: Long) {
             exoPlayer.seekTo(position)
-            updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+            // Seeking must not change play/pause: report whatever we were in.
+            val state = if (exoPlayer.playWhenReady) PlaybackStateCompat.STATE_PLAYING
+                        else PlaybackStateCompat.STATE_PAUSED
+            updatePlaybackState(state)
         }
 
         override fun onSkipToQueueItem(queueId: Long) {}
         override fun onCustomAction(action: String?, extras: Bundle?) {}
 
         override fun onPlayFromSearch(query: String?, extras: Bundle?) {
-            Log.d("SmartAAOS", "onPlayFromSearch: $query")
-            if (query.isNullOrEmpty()) { playSong(0); return }
-            val index = findSongByQuery(query)
-            currentIndex = if (index != -1) index else 0
-            playSong(currentIndex)
+            Log.d(TAG, "onPlayFromSearch: $query")
+            playFromQuery(query)
         }
     }
+
+    /** Empty query = "play some music": start from the top. */
+    private fun playFromQuery(query: String?) {
+        val index = if (query.isNullOrBlank()) 0 else findSongByQuery(query)
+        currentIndex = if (index != -1) index else 0
+        playSong(currentIndex)
+    }
+
     // ✅ Smart search — matches title, artist or album
     private fun findSongByQuery(query: String): Int {
         val lowerQuery = query.lowercase().trim()
 
-        Log.d("SmartAAOS", "Searching for: $lowerQuery")
-        Log.d("SmartAAOS", "Available songs: ${SongRepository.songs.map { it.title }}")
+        Log.d(TAG, "Searching for: $lowerQuery")
+        Log.d(TAG, "Available songs: ${SongRepository.songs.map { it.title }}")
 
         // First try exact title match
         var index = SongRepository.songs.indexOfFirst {
@@ -196,6 +275,8 @@ class SmartMusicService : MediaBrowserServiceCompat() {
 
     override fun onCreate() {
         super.onCreate()
+
+        audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
 
         // 0. Populate the song list first - everything below indexes into it.
         SongRepository.load(this)
@@ -237,17 +318,14 @@ class SmartMusicService : MediaBrowserServiceCompat() {
                             updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                         }
                     }
-                    Player.STATE_ENDED -> {
-
-                        onSkipToNext()
-                    }
+                    Player.STATE_ENDED -> skipToNext()
                     else -> {}
                 }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                Log.e("SmartAAOS", "Player error: ${error.message}")
+                Log.e(TAG, "Player error: ${error.message}")
                 // skip to next song automatically on any error
-                onSkipToNext()
+                skipToNext()
             }
         })
 
@@ -267,59 +345,47 @@ class SmartMusicService : MediaBrowserServiceCompat() {
         updateMetadata(currentIndex)
         updatePlaybackState(PlaybackStateCompat.STATE_NONE)
     }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        Log.d("SmartAAOS", "onStartCommand called action: ${intent?.action}")
+        Log.d(TAG, "onStartCommand called action: ${intent?.action}")
 
-        if (intent?.action == "android.media.action.MEDIA_PLAY_FROM_SEARCH") {
-            val query = intent.getStringExtra("query")
-            Log.d("SmartAAOS", "Voice query received: $query")
+        when (intent?.action) {
+            // Notification buttons arrive here: MediaButtonReceiver turns the
+            // PendingIntent into a MEDIA_BUTTON intent for this service, and
+            // handleIntent dispatches its KeyEvent to the session callback.
+            Intent.ACTION_MEDIA_BUTTON -> MediaButtonReceiver.handleIntent(session, intent)
 
-            if (!query.isNullOrEmpty()) {
-                val songIndex = findSongByQuery(query)
-                Log.d("SmartAAOS", "Song index found: $songIndex")
+            "android.media.action.MEDIA_PLAY_FROM_SEARCH" -> {
+                val query = intent.getStringExtra("query")
+                Log.d(TAG, "Voice query received: $query")
+                playFromQuery(query)
 
-                if (songIndex != -1) {
-                    currentIndex = songIndex
-                    playSong(currentIndex)
-
-                    // ✅ Static callback instead of broadcast
-                    Log.d("SmartAAOS", "Calling navigation callback")
-                    val song = SongRepository.songs[songIndex]
-                    handler.post {
-                        NavigationCallback.onPlaySong?.invoke(song)
-                    }
-
-                } else {
-                    playSong(0)
-                }
+                // Move the car UI to the player screen for the chosen song.
+                val song = SongRepository.songs[currentIndex]
+                handler.post { NavigationCallback.onPlaySong?.invoke(song) }
             }
         }
 
         return super.onStartCommand(intent, flags, startId)
     }
+
     // ✅ Core function — loads and plays a song
     private fun playSong(index: Int) {
         val song = SongRepository.songs[index]
-        val mediaItem = MediaItem.fromUri(song.url)
-        exoPlayer.setMediaItem(mediaItem)
+        exoPlayer.setMediaItem(MediaItem.fromUri(song.url))
         exoPlayer.prepare()
-
-        if (requestAudioFocus()) {          // ✅ always request before playing
-            exoPlayer.play()
-        }
-
         updateMetadata(index)
-        updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-        startForegroundService()
-        startProgressTimer()
+        startPlayback()
     }
 
     override fun onDestroy() {
         if (::carAudioInfo.isInitialized) carAudioInfo.release()
         stopProgressTimer()
-        abandonAudioFocus()                 // ✅ release on destroy
+        abandonAudioFocus()
         exoPlayer.release()
+        session.isActive = false
         session.release()
+        super.onDestroy()
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -341,11 +407,11 @@ class SmartMusicService : MediaBrowserServiceCompat() {
     private fun stopProgressTimer() {
         handler.removeCallbacks(progressRunnable)
     }
-    private fun onSkipToNext() {
+
+    private fun skipToNext() {
         currentIndex = (currentIndex + 1) % SongRepository.songs.size
         playSong(currentIndex)
     }
-
 
     override fun onGetRoot(
         clientPackageName: String,
@@ -395,20 +461,26 @@ class SmartMusicService : MediaBrowserServiceCompat() {
             .setActions(
                 PlaybackStateCompat.ACTION_PLAY or
                         PlaybackStateCompat.ACTION_PAUSE or
+                        PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                        PlaybackStateCompat.ACTION_STOP or
                         PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                         PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
                         PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or
+                        // Without this the Assistant does not route
+                        // "play <song>" to this session.
+                        PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or
                         PlaybackStateCompat.ACTION_SEEK_TO
             )
             .build()
         session.setPlaybackState(playbackState)
     }
-    // ✅ Foreground service keeps music playing in background
-    private fun startForegroundService() {
+
+    private fun buildNotification(): android.app.Notification {
         val song = SongRepository.songs[currentIndex]
 
-        // ✅ Play action
-        val playPauseAction = if (exoPlayer.isPlaying) {
+        // playWhenReady, not isPlaying: right after play() the player is still
+        // buffering, isPlaying is false, and the button would wrongly say Play.
+        val playPauseAction = if (exoPlayer.playWhenReady) {
             NotificationCompat.Action(
                 android.R.drawable.ic_media_pause,
                 "Pause",
@@ -428,7 +500,6 @@ class SmartMusicService : MediaBrowserServiceCompat() {
             )
         }
 
-        // ✅ Previous action
         val prevAction = NotificationCompat.Action(
             android.R.drawable.ic_media_previous,
             "Previous",
@@ -438,7 +509,6 @@ class SmartMusicService : MediaBrowserServiceCompat() {
             )
         )
 
-        // ✅ Next action
         val nextAction = NotificationCompat.Action(
             android.R.drawable.ic_media_next,
             "Next",
@@ -448,24 +518,27 @@ class SmartMusicService : MediaBrowserServiceCompat() {
             )
         )
 
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(song.title)
             .setContentText(song.artist)
             .setSubText(song.album)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setOngoing(true)
-            .addAction(prevAction)       // ✅ previous button
-            .addAction(playPauseAction)  // ✅ play/pause button
-            .addAction(nextAction)       // ✅ next button
-            // ✅ MediaStyle — this is the key part
+            .setOngoing(exoPlayer.playWhenReady)
+            .addAction(prevAction)
+            .addAction(playPauseAction)
+            .addAction(nextAction)
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
                     .setMediaSession(session.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2) // show all 3 in compact
+                    .setShowActionsInCompactView(0, 1, 2)
             )
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // ✅ show on lock screen
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
+    }
 
+    // ✅ Foreground service keeps music playing in background
+    private fun startForegroundService() {
+        val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
