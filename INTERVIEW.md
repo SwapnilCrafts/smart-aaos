@@ -203,8 +203,10 @@ as a VHAL property.
 Sometimes. A property's config says READ, WRITE or READ_WRITE, and writes need
 their own permission. Safety-critical actuation is not exposed to apps at all.
 
-★ You wrote one — a vendor drive-mode property — and hit the Kotlin boxing
-trap: use `Int::class.javaObjectType`, not `Int::class.java`.
+★ You wrote a vendor drive-mode property and per-seat climate properties.
+The Kotlin boxing trap (`Float::class.java` is primitive) breaks `getProperty`
+reads; `setProperty` does not check the class (tested: `Int::class.java` wrote
+fan 3 -> 4).
 
 ---
 

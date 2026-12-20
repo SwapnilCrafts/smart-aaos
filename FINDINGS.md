@@ -593,22 +593,28 @@ than lumping them all behind `CAR_VENDOR_EXTENSION` — which matters in a real
 car, where one preinstalled app should be able to read a battery metric without
 also gaining write access to every other vendor property.
 
-### Writing hits the boxed-type trap again, from the other side
+### Writing does not have the boxed-type trap (corrected)
 
-Finding 3 was about `Float::class.java` resolving to primitive `float.class` on
-a read. The write path has the mirror-image problem.
-`setProperty` is `<E> setProperty(Class<E>, int, int, E)`:
+Finding 3 is about `Float::class.java` resolving to primitive `float.class` on
+a read. An earlier version of this section assumed the write path had the
+mirror-image problem. It does not. `setProperty` is
+`<E> setProperty(Class<E>, int, int, E)`, but it does not check the class
+against the property's type.
+
+Tested on the API 35 emulator (2026-12-20): `HVAC_FAN_SPEED` written with the
+primitive class.
 
 ```kotlin
-pm.setProperty(Int::class.java, id, area, mode)         // int.class, matches nothing
-pm.setProperty(Integer::class.java, id, area, mode)     // will not compile:
-                                                        // Kotlin maps Integer back to Int,
-                                                        // so E cannot be inferred
-pm.setProperty(Int::class.javaObjectType, id, area, mode)  // correct
+pm.setProperty(Int::class.java, HVAC_FAN_SPEED, 1, 4)   // int.class
+// log:  set HVAC_FAN_SPEED area=1 -> 4
+// adb shell cmd car_service get-property-value 356517120 1
+//   ... Area ID: ROW_1_LEFT(0x1) ... Value: 4      (was 3)
 ```
 
-`Int::class.javaObjectType` is `java.lang.Integer`, which is what the property
-carries, and `E` infers as `Int` so a plain Kotlin `Int` can be passed.
+The AOSP android15 `CarPropertyManager.setProperty` source agrees: the class
+argument is not used to validate the value. The project still passes
+`Int::class.javaObjectType` on writes, to match the reads, where the primitive
+class really does fail.
 
 ### These changes are not persistent
 
@@ -1118,7 +1124,7 @@ Library or Hilt:
   `repeatOnLifecycle(STARTED)`, calling `invalidate()`. A small
   `VehicleControls` object keeps one controller per process.
 
-The 32 JVM tests run once, against the presenters.
+The 30 JVM tests (26 on the presenters, 4 on the temperature range) run once.
 
 ### Platform signing Smart AAOS
 

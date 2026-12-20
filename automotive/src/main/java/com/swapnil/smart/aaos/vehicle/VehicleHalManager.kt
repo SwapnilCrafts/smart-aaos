@@ -317,19 +317,12 @@ class VehicleHalManager(context: Context) {
     /**
      * Writes the drive mode back to the VHAL.
      *
-     * The only write path in this app, and it meets the same primitive/boxed
-     * trap as reading did, from the other side.
-     *
-     * setProperty is <E> setProperty(Class<E>, int, int, E), so the class and
-     * the value have to agree on E. Two ways to get this wrong in Kotlin:
-     *
-     *   Int::class.java        -> int.class, a primitive; nothing matches it
-     *   Integer::class.java    -> Kotlin maps Integer back to Int, so E is no
-     *                             longer inferable and the call will not compile
-     *
-     * Int::class.javaObjectType is the one that works: it is java.lang.Integer,
-     * which is what the property actually carries, and E infers as Int so a
-     * plain Kotlin Int can be passed.
+     * setProperty is <E> setProperty(Class<E>, int, int, E). Unlike
+     * getProperty(Class, ...), it does not check the class against the
+     * property's type: on the API 35 emulator a write with the primitive
+     * Int::class.java succeeded too (HVAC_FAN_SPEED 3 -> 4, read back from the
+     * VHAL). Int::class.javaObjectType (java.lang.Integer) is used anyway, to
+     * match the reads, where the primitive class does fail (FINDINGS §3).
      *
      * Returns true when the write was accepted. A vendor property declared
      * READ in its JSON config throws, so failure is normal and handled.

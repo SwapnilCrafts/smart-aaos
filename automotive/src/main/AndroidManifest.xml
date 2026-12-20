@@ -76,13 +76,17 @@
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
+        <!-- AAOS reads com.android.automotive. com.google.android.gms.car.application
+             is the Android Auto (phone) key, and stays in the :app module only. -->
         <meta-data
-            android:name="com.google.android.gms.car.application"
+            android:name="com.android.automotive"
             android:resource="@xml/automotive_app_desc" />
 
+        <!-- 6, not 2: the home screen is a TabTemplate, @RequiresCarApi(6) in
+             Car App Library 1.7.0. A host below 6 could not show it at all. -->
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
-            android:value="2" />
+            android:value="6" />
 
         <activity
             android:name="androidx.car.app.activity.CarAppActivity"

@@ -517,18 +517,18 @@ adb shell cmd car_service get-carpropertyconfig PERF_VEHICLE_SPEED
 and a write needs its own permission. Safety-critical actuation — steering,
 braking, throttle — is **not exposed to apps at all**.
 
-**Your proof:** you wrote one, a vendor drive-mode property, and hit the
-Kotlin boxing trap:
+**Your proof:** you wrote a vendor drive-mode property and per-seat climate
+properties (A/C, fan, temperature), and read each change back from the VHAL.
 
 ```kotlin
-// wrong: Int::class.java is primitive int.class
 pm.setProperty(Int::class.javaObjectType, DRIVE_MODE, AREA_GLOBAL, mode)
 ```
 
-`Int::class.java` is `int.class`. `setProperty` needs the **boxed** class, so
-you need `Int::class.javaObjectType` — which is `java.lang.Integer`. And you
-cannot write `Integer::class.java` in Kotlin, because Kotlin maps it back to
-`Int`.
+The boxing trap is a **read** trap, not a write trap. `getProperty(Float::class.java, ...)`
+fails, because `Float::class.java` is the primitive `float.class`. `setProperty`
+does not check the class: a test write with `Int::class.java` succeeded
+(fan 3 -> 4). Earlier notes said writes had the same trap; testing proved that
+wrong.
 
 **Q34. How would you add a property the standard VHAL does not have?**
 
