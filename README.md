@@ -24,6 +24,22 @@ Companion documents:
 
 ---
 
+## Screenshots
+
+AAOS API 35 emulator, 1280×720, driver signed in as user 10.
+
+| Drive tab, parked | Drive tab, driving |
+|---|---|
+| ![Drive tab while parked](docs/screenshots/drive.png) | ![Drive tab while driving](docs/screenshots/drive-driving.png) |
+| Climate and Audio first; four rows, so the host never scrolls the list. | Gear D at 60 km/h: the cluster is locked until the car is parked. |
+
+| Climate (VHAL writes) | Audio zones |
+|---|---|
+| ![Climate grid for the driver seat](docs/screenshots/climate.png) | ![Volume groups for the cabin zone](docs/screenshots/audio.png) |
+| One seat at a time. Power and the seat switch sit in the header, so the grid fits one row and a live refresh never moves a tile. | One tile per volume group in the selected audio zone; tap a group for quieter, louder and mute. |
+
+---
+
 ## Vehicle data: what is live, and what cannot be
 
 The most useful thing this project taught me. Verified on an AAOS API 35
