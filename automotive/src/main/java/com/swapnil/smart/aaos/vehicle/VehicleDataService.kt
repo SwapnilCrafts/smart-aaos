@@ -21,13 +21,23 @@ class VehicleDataService : Service() {
         private val userId: Int get() = Process.myUid() / 100_000
     }
 
-    // ✅ Fallback simulated vehicle data (used only when VHAL is unavailable)
+    // Simulated vehicle data: used when VHAL is unavailable, and for speed,
+    // RPM and gear while a simulated drive is on (see [simulating]).
     private var currentSpeed = 0f
     private var currentRpm = 800f
     private var currentFuel = 75f
     private var currentGear = "P"
     private var engineOn = true
     private var currentOdometer = 12450f
+
+    /**
+     * True between simulateDriving() and simulateParked(). While set, speed,
+     * RPM and gear come from the simulation even when VHAL is readable;
+     * otherwise a live VHAL (0 km/h on a parked emulator) wins and the
+     * "start driving" toggle silently does nothing.
+     */
+    @Volatile
+    private var simulating = false
 
     private lateinit var halManager: VehicleHalManager
 
@@ -50,7 +60,7 @@ class VehicleDataService : Service() {
     private val binder = object : IVehicleDataService.Stub() {
 
         override fun getSpeed(): Float {
-            val vhal = halManager.getSpeedKmh()
+            val vhal = if (simulating) null else halManager.getSpeedKmh()
             if (vhal != null) {
                 logOnChange("getSpeed", "getSpeed (VHAL): $vhal km/h")
                 return vhal
@@ -60,7 +70,7 @@ class VehicleDataService : Service() {
         }
 
         override fun getRpm(): Float {
-            val vhal = halManager.getRpm()
+            val vhal = if (simulating) null else halManager.getRpm()
             if (vhal != null) {
                 logOnChange("getRpm", "getRpm (VHAL): $vhal RPM")
                 return vhal
@@ -96,7 +106,7 @@ class VehicleDataService : Service() {
         }
 
         override fun getGear(): String {
-            val vhal = halManager.getGearString()
+            val vhal = if (simulating) null else halManager.getGearString()
             if (vhal != null) {
                 logOnChange("getGear", "getGear (VHAL): $vhal")
                 return vhal
@@ -217,6 +227,7 @@ class VehicleDataService : Service() {
             fuel: Float
         ) {
             Log.d(TAG, "simulateDriving: speed=$speedKmh rpm=$rpm fuel=$fuel")
+            simulating = true
             currentSpeed = speedKmh
             currentRpm = rpm
             currentFuel = fuel
@@ -228,6 +239,7 @@ class VehicleDataService : Service() {
 
         override fun simulateParked() {
             Log.d(TAG, "simulateParked called")
+            simulating = false
             currentSpeed = 0f
             currentRpm = 800f
             currentGear = "P"
