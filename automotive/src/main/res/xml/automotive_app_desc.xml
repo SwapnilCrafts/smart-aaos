@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Allowed names: media, notification, sms, template. Navigation is not one:
+     a navigation app declares androidx.car.app.category.NAVIGATION on its
+     CarAppService instead, and this app does not. -->
 <automotiveApp>
     <uses name="media" />
-    <uses name="template"/>
+    <uses name="template" />
 </automotiveApp>

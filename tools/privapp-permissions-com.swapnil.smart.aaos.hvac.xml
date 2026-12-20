@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Privileged permission allowlist for the :vehicle-hmi climate app.
+  Installed to /system/etc/permissions by tools/install-hvac-system-app.sh.
+-->
+<permissions>
+    <privapp-permissions package="com.swapnil.smart.aaos.hvac">
+        <!-- read + write every HVAC_* VHAL property -->
+        <permission name="android.car.permission.CONTROL_CAR_CLIMATE"/>
+        <!-- car audio: group volume/mute, zone enumeration -->
+        <permission name="android.car.permission.CAR_CONTROL_AUDIO_VOLUME"/>
+        <permission name="android.car.permission.CAR_CONTROL_AUDIO_SETTINGS"/>
+    </privapp-permissions>
+</permissions>

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature
+        android:name="android.hardware.type.automotive"
+        android:required="true" />
+
+    <!--
+      Read AND write access to every HVAC_* property. protectionLevel is
+      signature|privileged: granted only to an app signed with the platform key
+      or installed in /system/priv-app AND named in a privapp-permissions
+      allowlist (tools/privapp-permissions-com.swapnil.smart.aaos.hvac.xml).
+    -->
+    <uses-permission android:name="android.car.permission.CONTROL_CAR_CLIMATE" />
+
+    <!--
+      Car audio, both signature|privileged:
+        CAR_CONTROL_AUDIO_VOLUME   - read/set group volume and mute, volume callback
+        CAR_CONTROL_AUDIO_SETTINGS - enumerate audio zones
+    -->
+    <uses-permission android:name="android.car.permission.CAR_CONTROL_AUDIO_VOLUME" />
+    <uses-permission android:name="android.car.permission.CAR_CONTROL_AUDIO_SETTINGS" />
+
+    <application
+        android:name=".HvacApplication"
+        android:label="Vehicle"
+        android:icon="@android:drawable/ic_menu_compass"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <activity
+            android:name=".HvacActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+              Climate controls must stay usable while driving. Activities without
+              this flag are blocked by CarPackageManager whenever UX restrictions
+              apply (i.e. the car is moving). The flag is honoured for system /
+              privileged apps; a third-party app cannot simply declare it.
+            -->
+            <meta-data
+                android:name="distractionOptimized"
+                android:value="true" />
+        </activity>
+    </application>
+
+</manifest>

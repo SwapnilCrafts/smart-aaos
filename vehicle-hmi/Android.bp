@@ -1,0 +1,38 @@
+// Image-side integration for the :vehicle-hmi app.
+//
+// This is how a Gradle-built OEM app ends up inside the system image: the app
+// team hands over an APK, and the platform team declares it as a prebuilt.
+// Soong re-signs it with the platform key and installs it into priv-app along
+// with its permission allowlist.
+//
+// NOT built in this repo: Soong only runs inside an AOSP tree on Linux. To use
+// it, copy this file, the APK and the allowlist XML into e.g.
+// vendor/smartaaos/SmartHvac/ and add `SmartHvac` to PRODUCT_PACKAGES.
+// Gradle ignores this file.
+
+android_app_import {
+    name: "SmartHvac",
+    apk: "SmartHvac.apk",
+
+    // Re-sign with the platform key of the image being built (the OEM's real
+    // key on a production build), whatever the APK was signed with.
+    certificate: "platform",
+
+    // -> /system/priv-app/SmartHvac/SmartHvac.apk
+    privileged: true,
+
+    // Ships the CONTROL_CAR_CLIMATE allowlist alongside the app.
+    required: ["privapp-permissions-com.swapnil.smart.aaos.hvac.xml"],
+
+    dex_preopt: {
+        // Compile ahead of time at build. FINDINGS.md: a hand-pushed priv-app
+        // skips dexopt and cost ~40% of startup work.
+        enabled: true,
+    },
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-com.swapnil.smart.aaos.hvac.xml",
+    src: "privapp-permissions-com.swapnil.smart.aaos.hvac.xml",
+    sub_dir: "permissions",
+}

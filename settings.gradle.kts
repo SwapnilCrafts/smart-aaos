@@ -22,3 +22,6 @@ dependencyResolutionManagement {
 rootProject.name = "SmartAAOS"
 include(":app")
 include(":automotive")
+include(":systemui-overlay")
+include(":vehicle-hmi")
+include(":vehicle-core")
