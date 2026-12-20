@@ -1,7 +1,9 @@
 package com.swapnil.smart.aaos.ui.screens
 
 import androidx.car.app.CarContext
+import androidx.annotation.OptIn
 import androidx.car.app.Screen
+import androidx.car.app.annotations.ExperimentalCarApi
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.GridItem
@@ -59,6 +61,8 @@ class DashboardScreen(carContext: CarContext) : Screen(carContext) {
         }
     }
 
+    // GridTemplate.setItemSize is still @ExperimentalCarApi in 1.7.
+    @OptIn(ExperimentalCarApi::class)
     override fun onGetTemplate(): Template {
         if (viewModel.isConnected.value != true) {
             return GridTemplate.Builder()

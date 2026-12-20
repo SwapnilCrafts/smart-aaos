@@ -60,6 +60,9 @@ object CarLocationProvider {
             try {
                 if (!lm.isProviderEnabled(provider)) return@forEach
                 lm.getLastKnownLocation(provider)?.let { accept(it) }
+            } catch (e: SecurityException) {
+                // Revoked between the check above and this call.
+                Log.d(TAG, "getLastKnownLocation($provider) denied: ${e.message}")
             } catch (e: Exception) {
                 Log.d(TAG, "getLastKnownLocation($provider) failed: ${e.message}")
             }
@@ -79,6 +82,8 @@ object CarLocationProvider {
             try {
                 if (!lm.isProviderEnabled(provider)) return@forEach
                 lm.requestLocationUpdates(provider, 2000L, 5f, l, Looper.getMainLooper())
+            } catch (e: SecurityException) {
+                Log.d(TAG, "requestLocationUpdates($provider) denied: ${e.message}")
             } catch (e: Exception) {
                 Log.d(TAG, "requestLocationUpdates($provider) failed: ${e.message}")
             }
