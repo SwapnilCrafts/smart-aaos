@@ -197,9 +197,10 @@ class CarHvacController(
 
     /**
      * setProperty is a synchronous Binder call into the car service, so it runs
-     * off the main thread. The class must be the BOXED type
-     * (Float::class.javaObjectType): the primitive float.class never matches
-     * the property's declared type and the write is rejected.
+     * off the main thread. The boxed class (Float::class.javaObjectType) is
+     * passed to match the reads. setProperty itself does not check it: a test
+     * write with the primitive Int::class.java also succeeded on the API 35
+     * emulator. getProperty(Class, ...) is the call that rejects primitives.
      */
     private suspend fun <T : Any> write(type: Class<T>, propertyId: Int, areaId: Int?, value: T): Result<Unit> =
         withContext(io) {

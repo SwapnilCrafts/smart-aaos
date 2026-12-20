@@ -139,7 +139,7 @@ Two modules, same `applicationId`:
 | Module | Target | Entry point |
 |---|---|---|
 | `automotive` | **Smart AAOS**, the main app: native AAOS head unit, platform-signed. Drive / Music / Go / Info, plus Climate and Audio | `SmartCarAppService` -> `SmartSession` -> `HomeScreen` |
-| `vehicle-core` | Android library: VHAL climate and car audio controllers, state, presenters. Used by `automotive` and `vehicle-hmi` | no entry point; 32 JVM tests |
+| `vehicle-core` | Android library: VHAL climate and car audio controllers, state, presenters. Used by `automotive` and `vehicle-hmi` | no entry point; 30 JVM tests |
 | `app` | Phone + Android Auto | `MainActivity` + `PhoneCarAppService` |
 | `systemui-overlay` | Car System UI restyling | an RRO — resources only, no code |
 | `vehicle-hmi` | OEM-style vehicle app, platform-signed, Compose + Hilt: **Climate** (VHAL writes) and **Audio** (zones, volume groups, mute via `CarAudioManager` system API) | `HvacActivity` (own package `com.swapnil.smart.aaos.hvac`) |
